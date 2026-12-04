@@ -37,6 +37,7 @@
 .location-map {
   --map-accent: #e8c690;
   --map-marker-background: #26211c;
+  position: relative;
   margin: 0 0 12px;
   min-width: 0;
   border: 1px solid rgba(232, 198, 144, .32);
@@ -88,45 +89,25 @@
   background: var(--map-accent);
 }
 .location-map__caption {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2px 12px;
-  padding: 2px 12px;
-  background: var(--map-marker-background);
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
 }
-.location-map .location-map__route {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  gap: 7px;
-  color: var(--map-accent);
-  font-size: .82rem;
-  font-weight: 700;
+.location-map .location-map__credit {
+  display: block;
+  padding: 2px 4px;
+  border-radius: 2px;
+  background: rgba(255, 253, 247, .92);
+  color: #49443d;
+  font-size: .625rem;
+  line-height: 1.2;
   text-decoration: none;
   border-bottom: 0;
 }
-.location-map .location-map__route:hover {
+.location-map .location-map__credit:hover {
   text-decoration: underline;
-  text-underline-offset: 3px;
 }
-.location-map .location-map__credit {
-  color: #d7cfc4;
-  font-size: .68rem;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  border-bottom: 0;
-}
-.location-map a:focus-visible {
-  outline: 2px solid var(--map-accent);
-  outline-offset: 2px;
-}
-.location-map__sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+.location-map .location-map__credit:focus-visible {
+  outline: 2px solid var(--map-marker-background);
+  outline-offset: 1px;
 }
