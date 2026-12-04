@@ -1954,6 +1954,7 @@
           .getElementById("callback-form")
           .addEventListener("submit", (e) => {
             e.preventDefault();
+            const form = e.currentTarget;
             const t = document.getElementById("callback-name").value.trim(),
               o = document.getElementById("callback-phone").value.trim();
             if (!t || !o) return;
@@ -1962,8 +1963,8 @@
               name: t,
               phone: o,
               message: "Прошу перезвонить по поводу изготовления украшения на заказ."
-            }, e.currentTarget).then((result) => {
-              if (result.ok) e.currentTarget.reset();
+            }, form).then((result) => {
+              if (result.ok) form.reset();
             });
           }),
         document.addEventListener("keydown", (e) => {
@@ -2087,8 +2088,8 @@
         }),
       );
     </script>
-    <script src="assets/utm-propagation.js?v=1"></script>
-    <script src="assets/lead-analytics.js?v=3"></script>
+    <script src="assets/utm-propagation.js?v=2"></script>
+    <script src="assets/lead-analytics.js?v=6"></script>
 <script src="assets/engagement.js?v=1" defer></script>
 <script src="assets/dynamic-title.js?v=2" defer></script>
     <script src="assets/campaign-polish.js"></script>

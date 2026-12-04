@@ -15,10 +15,11 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -32,6 +33,21 @@ ALLOWED_HOSTS = {
     "custom.kolvika.jewelry",
     "repair.kolvika.jewelry",
     "quiz.kolvika.jewelry",
+}
+ALLOWED_LEAD_ORIGINS = {"https://" + host for host in ALLOWED_HOSTS} | {
+    "https://kolvika-jewelry.github.io",
+}
+METRICA_COUNTER_ID = "112938684"
+BASE_DEAL_TAG = "Jewerly"
+LANDING_DEAL_TAGS_BY_HOST = {
+    "custom.kolvika.jewelry": "custom",
+    "repair.kolvika.jewelry": "repair",
+    "quiz.kolvika.jewelry": "quiz",
+}
+LANDING_DEAL_TAGS_BY_NAME = {
+    "украшения на заказ": "custom",
+    "ремонт украшений": "repair",
+    "квиз украшения на заказ": "quiz",
 }
 UTM_KEY_RE = re.compile(r"^utm_[a-z0-9_]{1,63}$", re.IGNORECASE)
 stop_worker = threading.Event()
@@ -57,17 +73,22 @@ def db_path() -> Path:
     return Path(os.environ.get("LEADS_DB_PATH", DEFAULT_DB_PATH))
 
 
-def connect_db() -> sqlite3.Connection:
+@contextmanager
+def connect_db() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(db_path(), timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 10000")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 10000")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path, timeout=10) as conn:
+    with closing(sqlite3.connect(path, timeout=10)) as conn, conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute(
             """
@@ -137,7 +158,7 @@ def normalize_lead(payload: Any) -> dict[str, Any]:
             if normalized_value:
                 utm[normalized_key] = normalized_value
 
-    return {
+    lead = {
         "request_id": request_id.lower(),
         "received_at": datetime.now(timezone.utc).isoformat(),
         "landing": clean_text(payload.get("landing"), 200),
@@ -150,6 +171,18 @@ def normalize_lead(payload: Any) -> dict[str, Any]:
         "ym_client_id": clean_text(payload.get("ym_client_id"), 40),
         "utm": utm,
     }
+    yclid = tracking_identifier(payload.get("yclid"), r"[A-Za-z0-9_-]{1,256}")
+    if yclid:
+        lead["yclid"] = yclid
+    if payload.get("ym_counter") == METRICA_COUNTER_ID:
+        lead["ym_counter"] = METRICA_COUNTER_ID
+    # Omit absent new keys: old clients retrying an existing request must retain
+    # their pre-upgrade payload hash. Existing rows and queues are never rewritten.
+    return lead
+
+
+def tracking_identifier(value: Any, pattern: str) -> str:
+    return value if isinstance(value, str) and re.fullmatch(pattern, value) else ""
 
 
 def store_lead(lead: dict[str, Any]) -> tuple[bool, bool]:
@@ -180,13 +213,8 @@ def store_lead(lead: dict[str, Any]) -> tuple[bool, bool]:
 
 def request_origin_allowed(handler: BaseHTTPRequestHandler) -> bool:
     origin = (handler.headers.get("Origin") or "").rstrip("/").lower()
-    allowed_origins = {
-        "https://custom.kolvika.jewelry",
-        "https://repair.kolvika.jewelry",
-        "https://quiz.kolvika.jewelry",
-    }
     if origin:
-        return origin in allowed_origins
+        return origin in ALLOWED_LEAD_ORIGINS
 
     # Same-origin non-browser clients may omit Origin. Keep the service bound
     # to localhost and require Nginx to forward the expected host and scheme.
@@ -428,6 +456,11 @@ def configured_lead_fields(lead: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(mapping, dict):
         raise AmoCRMError("invalid_lead_field_map", retryable=False)
 
+    # Verified field in this account. Keep explicit deployment overrides and
+    # never apply an account-specific ID to another amoCRM/Kommo account.
+    if urlsplit(os.environ.get("AMOCRM_ACCOUNT_URL", "")).hostname == "kolvika.amocrm.ru":
+        mapping = {"ym_client_id": 2839145, "ym_counter": 2839147, "yclid": 2839151, **mapping}
+
     fields = []
     for key, raw_id in mapping.items():
         value = lead["utm"].get(key) if key.lower().startswith("utm_") else lead.get(key)
@@ -445,6 +478,20 @@ def amo_lead_name(lead: dict[str, Any]) -> str:
     title = lead["type"]
     person = lead["name"] or lead["phone"]
     return (title + " — " + person)[:250]
+
+
+def deal_tags(lead: dict[str, Any]) -> list[dict[str, str]]:
+    try:
+        host = (urlsplit(lead["page"]).hostname or "").lower()
+    except ValueError:
+        host = ""
+    landing_tag = LANDING_DEAL_TAGS_BY_HOST.get(host)
+    if not landing_tag:
+        landing_tag = LANDING_DEAL_TAGS_BY_NAME.get(lead["landing"].casefold())
+    tags = [{"name": BASE_DEAL_TAG}]
+    if landing_tag:
+        tags.append({"name": landing_tag})
+    return tags
 
 
 def canonical_phone(value: str) -> str:
@@ -501,7 +548,7 @@ def create_amo_lead(lead: dict[str, Any]) -> int:
     lead_item: dict[str, Any] = {
         "name": amo_lead_name(lead),
         "request_id": lead["request_id"],
-        "_embedded": {"contacts": [contact]},
+        "_embedded": {"contacts": [contact], "tags": deal_tags(lead)},
     }
     field_values = configured_lead_fields(lead)
     if field_values:
@@ -542,6 +589,10 @@ def lead_note(lead: dict[str, Any]) -> str:
         lines.extend(key + "=" + value for key, value in sorted(lead["utm"].items()))
     if lead["ym_client_id"]:
         lines.append("Яндекс ClientID: " + lead["ym_client_id"])
+    if lead.get("ym_counter"):
+        lines.append("Счётчик Метрики: " + lead["ym_counter"])
+    if lead.get("yclid"):
+        lines.append("YCLID: " + lead["yclid"])
     return "\n".join(lines)[:8000]
 
 
@@ -668,6 +719,11 @@ class LeadHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if urlsplit(self.path).path == "/api/leads":
+            self.send_header("Vary", "Origin")
+            origin = (self.headers.get("Origin") or "").rstrip("/").lower()
+            if origin in ALLOWED_LEAD_ORIGINS:
+                self.send_header("Access-Control-Allow-Origin", origin)
         self.end_headers()
         self.wfile.write(body)
 
@@ -743,6 +799,26 @@ class LeadHandler(BaseHTTPRequestHandler):
             )
             return
         self.redirect_clean_callback("/api/amocrm/oauth-complete")
+
+    def do_OPTIONS(self) -> None:
+        if urlsplit(self.path).path != "/api/leads":
+            self.send_json(404, {"ok": False, "error": "not_found"})
+            return
+        origin = (self.headers.get("Origin") or "").rstrip("/").lower()
+        requested_headers = {h.strip().lower() for h in (self.headers.get("Access-Control-Request-Headers") or "").split(",") if h.strip()}
+        if (origin not in ALLOWED_LEAD_ORIGINS or
+                self.headers.get("Access-Control-Request-Method") != "POST" or
+                not requested_headers.issubset({"content-type"})):
+            self.send_json(403, {"ok": False, "error": "preflight_not_allowed"})
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Access-Control-Allow-Methods", "POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_POST(self) -> None:
         if urlsplit(self.path).path != "/api/leads":

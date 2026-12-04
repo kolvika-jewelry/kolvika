@@ -1527,14 +1527,15 @@
       });
       document.querySelector("#callback").addEventListener("submit", (e) => {
         e.preventDefault();
-        const d = new FormData(e.currentTarget);
+        const form = e.currentTarget;
+        const d = new FormData(form);
         window.KolvikaLead.submit({
           type: "Обратная связь с квиз-лендинга",
           name: String(d.get("name") || "").trim(),
           phone: String(d.get("phone") || "").trim(),
           message: answers.filter(Boolean).join("; ")
-        }, e.currentTarget).then((result) => {
-          if (result.ok) e.currentTarget.reset();
+        }, form).then((result) => {
+          if (result.ok) form.reset();
         });
       });
       const io = new IntersectionObserver(
@@ -1574,8 +1575,8 @@
         });
       });
     </script>
-    <script src="../assets/utm-propagation.js?v=1"></script>
-    <script src="../assets/lead-analytics.js?v=3"></script>
+    <script src="../assets/utm-propagation.js?v=2"></script>
+    <script src="../assets/lead-analytics.js?v=6"></script>
 <script src="../assets/engagement.js?v=1" defer></script>
 <script src="../assets/dynamic-title.js?v=2" defer></script>
     <script src="../assets/campaign-polish.js"></script>
