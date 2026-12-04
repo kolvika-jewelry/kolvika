@@ -34,6 +34,10 @@ ALLOWED_HOSTS = {
     "repair.kolvika.jewelry",
     "quiz.kolvika.jewelry",
 }
+ALLOWED_LEAD_ORIGINS = {"https://" + host for host in ALLOWED_HOSTS} | {
+    "https://kolvika-jewelry.github.io",
+}
+METRICA_COUNTER_ID = "112938684"
 BASE_DEAL_TAG = "Jewerly"
 LANDING_DEAL_TAGS_BY_HOST = {
     "custom.kolvika.jewelry": "custom",
@@ -154,7 +158,7 @@ def normalize_lead(payload: Any) -> dict[str, Any]:
             if normalized_value:
                 utm[normalized_key] = normalized_value
 
-    return {
+    lead = {
         "request_id": request_id.lower(),
         "received_at": datetime.now(timezone.utc).isoformat(),
         "landing": clean_text(payload.get("landing"), 200),
@@ -167,6 +171,18 @@ def normalize_lead(payload: Any) -> dict[str, Any]:
         "ym_client_id": clean_text(payload.get("ym_client_id"), 40),
         "utm": utm,
     }
+    yclid = tracking_identifier(payload.get("yclid"), r"[A-Za-z0-9_-]{1,256}")
+    if yclid:
+        lead["yclid"] = yclid
+    if payload.get("ym_counter") == METRICA_COUNTER_ID:
+        lead["ym_counter"] = METRICA_COUNTER_ID
+    # Omit absent new keys: old clients retrying an existing request must retain
+    # their pre-upgrade payload hash. Existing rows and queues are never rewritten.
+    return lead
+
+
+def tracking_identifier(value: Any, pattern: str) -> str:
+    return value if isinstance(value, str) and re.fullmatch(pattern, value) else ""
 
 
 def store_lead(lead: dict[str, Any]) -> tuple[bool, bool]:
@@ -197,13 +213,8 @@ def store_lead(lead: dict[str, Any]) -> tuple[bool, bool]:
 
 def request_origin_allowed(handler: BaseHTTPRequestHandler) -> bool:
     origin = (handler.headers.get("Origin") or "").rstrip("/").lower()
-    allowed_origins = {
-        "https://custom.kolvika.jewelry",
-        "https://repair.kolvika.jewelry",
-        "https://quiz.kolvika.jewelry",
-    }
     if origin:
-        return origin in allowed_origins
+        return origin in ALLOWED_LEAD_ORIGINS
 
     # Same-origin non-browser clients may omit Origin. Keep the service bound
     # to localhost and require Nginx to forward the expected host and scheme.
@@ -445,6 +456,11 @@ def configured_lead_fields(lead: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(mapping, dict):
         raise AmoCRMError("invalid_lead_field_map", retryable=False)
 
+    # Verified field in this account. Keep explicit deployment overrides and
+    # never apply an account-specific ID to another amoCRM/Kommo account.
+    if urlsplit(os.environ.get("AMOCRM_ACCOUNT_URL", "")).hostname == "kolvika.amocrm.ru":
+        mapping = {"ym_client_id": 2839145, "ym_counter": 2839147, "yclid": 2839151, **mapping}
+
     fields = []
     for key, raw_id in mapping.items():
         value = lead["utm"].get(key) if key.lower().startswith("utm_") else lead.get(key)
@@ -573,6 +589,10 @@ def lead_note(lead: dict[str, Any]) -> str:
         lines.extend(key + "=" + value for key, value in sorted(lead["utm"].items()))
     if lead["ym_client_id"]:
         lines.append("Яндекс ClientID: " + lead["ym_client_id"])
+    if lead.get("ym_counter"):
+        lines.append("Счётчик Метрики: " + lead["ym_counter"])
+    if lead.get("yclid"):
+        lines.append("YCLID: " + lead["yclid"])
     return "\n".join(lines)[:8000]
 
 
@@ -699,6 +719,11 @@ class LeadHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if urlsplit(self.path).path == "/api/leads":
+            self.send_header("Vary", "Origin")
+            origin = (self.headers.get("Origin") or "").rstrip("/").lower()
+            if origin in ALLOWED_LEAD_ORIGINS:
+                self.send_header("Access-Control-Allow-Origin", origin)
         self.end_headers()
         self.wfile.write(body)
 
@@ -774,6 +799,26 @@ class LeadHandler(BaseHTTPRequestHandler):
             )
             return
         self.redirect_clean_callback("/api/amocrm/oauth-complete")
+
+    def do_OPTIONS(self) -> None:
+        if urlsplit(self.path).path != "/api/leads":
+            self.send_json(404, {"ok": False, "error": "not_found"})
+            return
+        origin = (self.headers.get("Origin") or "").rstrip("/").lower()
+        requested_headers = {h.strip().lower() for h in (self.headers.get("Access-Control-Request-Headers") or "").split(",") if h.strip()}
+        if (origin not in ALLOWED_LEAD_ORIGINS or
+                self.headers.get("Access-Control-Request-Method") != "POST" or
+                not requested_headers.issubset({"content-type"})):
+            self.send_json(403, {"ok": False, "error": "preflight_not_allowed"})
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Access-Control-Allow-Methods", "POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_POST(self) -> None:
         if urlsplit(self.path).path != "/api/leads":

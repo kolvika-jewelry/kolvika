@@ -2,20 +2,44 @@
   "use strict";
 
   var COUNTER_ID = 112938684;
-  var LEAD_ENDPOINT = "/api/leads";
+  function leadEndpoint() {
+    var url = new URL(window.location.href);
+    if (["custom.kolvika.jewelry", "repair.kolvika.jewelry", "quiz.kolvika.jewelry"].includes(url.hostname)) return "/api/leads";
+    if (url.protocol !== "https:" || url.hostname !== "kolvika-jewelry.github.io") return "";
+    var path = url.pathname.replace(/index\.html$/, "").replace(/\/$/, "");
+    var host = { "/kolvika": "custom", "/kolvika/repair": "repair", "/kolvika/quiz": "quiz" }[path];
+    return host ? "https://" + host + ".kolvika.jewelry/api/leads" : "";
+  }
+  var LEAD_ENDPOINT = leadEndpoint();
   var clientId = "";
   var formStates = new WeakMap();
 
   function syncClientIdFields() {
     document.querySelectorAll("form").forEach(function (form) {
-      var field = form.querySelector('input[name="ym_client_id"]');
+      syncFormFields(form);
+    });
+  }
+
+  function tracking() {
+    if (window.KolvikaUtm && typeof window.KolvikaUtm.getTracking === "function") return window.KolvikaUtm.getTracking();
+    var params = new URLSearchParams(window.location.search), tags = {}, incoming = false;
+    params.forEach(function (value, key) {
+      if (/^utm_/i.test(key)) { incoming = true; tags[key.toLowerCase()] = value; }
+      if (key === "yclid") incoming = true;
+    });
+    var ids = params.getAll("yclid"), yclid = ids.length === 1 && /^[A-Za-z0-9_-]{1,256}$/.test(ids[0]) ? ids[0] : "";
+    if (!incoming && window.KolvikaUtm && typeof window.KolvikaUtm.get === "function") tags = window.KolvikaUtm.get();
+    return { utm: tags, yclid: yclid };
+  }
+
+  function syncFormFields(form) {
+    var values = { ym_client_id: clientId, yclid: tracking().yclid, ym_counter: String(COUNTER_ID) };
+    Object.keys(values).forEach(function (name) {
+      var field = form.querySelector('input[name="' + name + '"]');
       if (!field) {
-        field = document.createElement("input");
-        field.type = "hidden";
-        field.name = "ym_client_id";
-        form.appendChild(field);
+        field = document.createElement("input"); field.type = "hidden"; field.name = name; form.appendChild(field);
       }
-      field.value = clientId;
+      field.value = values[name];
     });
   }
 
@@ -25,7 +49,7 @@
       return;
     }
     var finished = false;
-    var timeout = window.setTimeout(function () { finish(""); }, 1000);
+    var timeout = window.setTimeout(function () { finish(""); }, 400);
     function finish(value) {
       if (value && /^\d+$/.test(String(value))) {
         clientId = String(value);
@@ -60,17 +84,6 @@
     }
   }
 
-  function collectUtms() {
-    var tags = {};
-    new URLSearchParams(window.location.search).forEach(function (value, key) {
-      if (/^utm_/i.test(key)) tags[key.toLowerCase()] = value;
-    });
-    if (window.KolvikaUtm && typeof window.KolvikaUtm.get === "function") {
-      return Object.assign(tags, window.KolvikaUtm.get());
-    }
-    return tags;
-  }
-
   function makeRequestId() {
     return window.crypto && typeof window.crypto.randomUUID === "function"
       ? window.crypto.randomUUID()
@@ -102,22 +115,30 @@
   function sendAndConfirm(state) {
     var requestId = state.data.request_id;
     state.attempts++;
-    return fetch(LEAD_ENDPOINT, {
+    return new Promise(function (resolve, reject) {
+      var controller = typeof window.AbortController === "function" ? new window.AbortController() : null;
+      var timeout = window.setTimeout(function () { if (controller) controller.abort(); reject(new Error("lead_timeout")); }, 30000);
+      fetch(LEAD_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(state.data),
+      credentials: "omit",
+      signal: controller ? controller.signal : undefined,
       keepalive: true
     }).then(function (response) {
+      if (response.type === "opaque") return false;
       return response.json().catch(function () { return {}; }).then(function (body) {
         return response.ok && body.ok === true &&
           body.saved === true && body.request_id === requestId;
       });
+    }).then(function (saved) { window.clearTimeout(timeout); resolve(saved); }, function (error) { window.clearTimeout(timeout); reject(error); });
     });
   }
 
   window.KolvikaLead = {
     submit: function (payload, form) {
       if (!form) return Promise.resolve({ ok: false, reason: "missing_form" });
+      if (!LEAD_ENDPOINT) return Promise.resolve({ ok: false, reason: "unsupported_origin" });
       var signature = JSON.stringify(payload || {});
       var state = formStates.get(form);
       if (state && state.promise) return state.promise;
@@ -132,7 +153,7 @@
         feedback(form, fallback, "error", "Не получилось отправить заявку. Попробуйте ещё раз.");
         return Promise.resolve({ ok: false, reason: "no_request_id" });
       }
-      var tags = collectUtms();
+      var captured = tracking(), tags = captured.utm;
       var data = state ? state.data : Object.assign(
         {
           landing: document.body.dataset.landing || document.title,
@@ -140,12 +161,15 @@
           page: window.location.href,
           referrer: document.referrer || "",
           utm: tags,
+          yclid: captured.yclid,
+          ym_counter: String(COUNTER_ID),
           request_id: requestId
         },
         payload || {}
       );
       data.request_id = requestId;
       if (!state) {
+        data.utm = tags; data.yclid = captured.yclid; data.ym_counter = String(COUNTER_ID);
         state = {
           data: data,
           signature: signature,
@@ -156,8 +180,13 @@
         formStates.set(form, state);
       }
       feedback(form, state, "pending", "Отправляем заявку…");
-      data.ym_client_id = clientId;
-      state.promise = sendAndConfirm(state).then(function (saved) {
+      syncFormFields(form);
+      // Freeze the complete payload before the first POST. Late analytics must
+      // not change a retry's hash or create a second lead after an unknown result.
+      var ready = state.attempts ? Promise.resolve() : new Promise(function (resolve) {
+        requestClientId(function (id) { data.ym_client_id = id; resolve(); });
+      });
+      state.promise = ready.then(function () { return sendAndConfirm(state); }).then(function (saved) {
         if (saved) {
           state.confirmed = true;
           reachGoal("lead_submit");
