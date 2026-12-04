@@ -1300,7 +1300,7 @@
     <link rel="stylesheet" href="assets/mobile-contact.css" />
     <link rel="stylesheet" href="assets/mobile-nav.css?v=7" />
     <link rel="stylesheet" href="assets/repair-refinement.css" />
-    <link rel="stylesheet" href="assets/shared-map.css" />
+    <link rel="stylesheet" href="assets/shared-map.css?v=2" />
     <link rel="stylesheet" href="assets/trust-block.css" />
     <link rel="stylesheet" href="assets/company-story.css" />
     <link rel="stylesheet" href="assets/contact-buttons.css" />
@@ -1879,11 +1879,20 @@
         </div>
         <div>
           <h3>Как нас найти</h3>
-          <iframe
-            class="map"
-            title="KOLVIKA на карте"
-            src="https://yandex.ru/map-widget/v1/?ll=37.503286%2C55.758230&amp;z=16&amp;pt=37.503286%2C55.758230%2Cpm2rdm"
-          ></iframe>
+          <figure class="location-map">
+            <div class="location-map__image">
+              <img
+                src="assets/kolvika-location-map.webp"
+                alt="Расположение KOLVIKA на Береговом проезде рядом с Москвой-рекой"
+                width="1200" height="760" loading="lazy" decoding="async"
+              />
+              <span class="location-map__marker" aria-hidden="true">KOLVIKA</span>
+            </div>
+            <figcaption class="location-map__caption">
+              <a class="location-map__route" href="https://yandex.ru/maps/?rtext=~55.758230%2C37.503286" target="_blank" rel="noopener">Построить маршрут<span class="location-map__sr-only"> в Яндекс Картах</span><span aria-hidden="true">↗</span></a>
+              <a class="location-map__credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
+            </figcaption>
+          </figure>
           <p>
             <a href="https://yandex.ru/profile/-/CXEmMA9c" target="_blank" rel="noopener">Москва, Береговой проезд, д. 4/6, стр. 2</a><br />Метро Фили
           </p>

@@ -33,3 +33,100 @@
   .location-block h2 { margin-bottom: 22px; }
   .location-map-card iframe { height: 250px; }
 }
+
+.location-map {
+  --map-accent: #e8c690;
+  --map-marker-background: #26211c;
+  margin: 0 0 12px;
+  min-width: 0;
+  border: 1px solid rgba(232, 198, 144, .32);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.location-map__image {
+  position: relative;
+  background: #f2eee6;
+}
+.location-map__image img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0;
+}
+.location-map__marker {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, calc(-100% - 9px));
+  padding: 8px 11px;
+  color: #fff8eb;
+  background: var(--map-marker-background);
+  border-radius: 6px;
+  box-shadow: 0 3px 12px rgba(38, 33, 28, .22);
+  font: 700 12px/1 var(--sans, sans-serif);
+  letter-spacing: .12em;
+}
+.location-map__marker::before,
+.location-map__marker::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+}
+.location-map__marker::before {
+  top: calc(100% - 1px);
+  transform: translateX(-50%);
+  border: 6px solid transparent;
+  border-top: 6px solid var(--map-marker-background);
+}
+.location-map__marker::after {
+  width: 8px;
+  height: 8px;
+  top: calc(100% + 9px);
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--map-marker-background);
+  border-radius: 50%;
+  background: var(--map-accent);
+}
+.location-map__caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 2px 12px;
+  background: var(--map-marker-background);
+}
+.location-map .location-map__route {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 7px;
+  color: var(--map-accent);
+  font-size: .82rem;
+  font-weight: 700;
+  text-decoration: none;
+  border-bottom: 0;
+}
+.location-map .location-map__route:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.location-map .location-map__credit {
+  color: #d7cfc4;
+  font-size: .68rem;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-bottom: 0;
+}
+.location-map a:focus-visible {
+  outline: 2px solid var(--map-accent);
+  outline-offset: 2px;
+}
+.location-map__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
