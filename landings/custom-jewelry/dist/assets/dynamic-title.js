@@ -7,7 +7,13 @@
   "use strict";
   var COUNTER_ID = 112938684;
   var path = location.pathname;
-  var page = /\/repair\/?/.test(path) ? "repair" : (/\/quiz\/?/.test(path) ? "quiz" : "main");
+  var host = (location.hostname || "").toLowerCase().replace(/\.$/, "");
+  // New domains open at "/"; keep the legacy GitHub Pages routes working too.
+  var page = host === "repair.kolvika.jewelry" ? "repair"
+    : host === "quiz.kolvika.jewelry" ? "quiz"
+    : host === "custom.kolvika.jewelry" ? "main"
+    : /(?:^|\/)repair(?:\/|$)/.test(path) ? "repair"
+    : /(?:^|\/)quiz(?:\/|$)/.test(path) ? "quiz" : "main";
 
   // [код, регулярка по запросу, заголовок (HTML), подзаголовок или null]
   var MAKE = [
